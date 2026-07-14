@@ -1,0 +1,86 @@
+# ============================================================
+# Expense Tracker - Git Ignore Rules
+# ============================================================
+
+# ---- Secrets & Keys (NEVER commit these) ----
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.jks
+*.pfx
+*.cert
+
+# ---- Python ----
+__pycache__/
+**/__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+*.egg
+dist/
+build/
+.eggs/
+venv/
+env/
+.venv/
+ENV/
+*.whl
+.pytest_cache/
+htmlcov/
+.coverage
+.coverage.*
+coverage.xml
+nosetests.xml
+.tox/
+.mypy_cache/
+
+# ---- Node.js ----
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# ---- Build Outputs ----
+**/dist/
+**/build/
+**/out/
+**/.expo/
+**/web-build/
+*.tsbuildinfo
+
+# ---- IDEs ----
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.project
+.classpath
+.settings/
+
+# ---- OS Files ----
+.DS_Store
+Thumbs.db
+desktop.ini
+ehthumbs.db
+
+# ---- Uploads (user data) ----
+uploads/
+!uploads/.gitkeep
+
+# ---- Logs ----
+*.log
+logs/
+
+# ---- Docker ----
+docker-compose.override.yml
+
+# ---- Sub-projects (each has its own git repo / remote) ----
+/backend/
+/frontend/
+/mobile_frontend/
