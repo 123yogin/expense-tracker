@@ -47,15 +47,15 @@ IndexedDB is gone. Pick it once, at the start.
 ```jsonc
 // package.json
 "dependencies": {
-  "@capacitor/core": "^7.0.0",
-  "@capacitor/android": "^7.0.0",
-  "@capacitor/local-notifications": "^7.0.0",
-  "@capacitor/preferences": "^7.0.0",
-  "@capacitor/app": "^7.0.0",
-  "@capacitor/haptics": "^7.0.0"
+  "@capacitor/core": "^8.5.0",
+  "@capacitor/android": "^8.5.0",
+  "@capacitor/local-notifications": "^8.2.1",
+  "@capacitor/preferences": "^8.0.1",
+  "@capacitor/app": "^8.1.1",
+  "@capacitor/haptics": "^8.0.2"
 }
 ```
-All `@capacitor/*` packages must share a major version. A plugin on v6 with a core on v7 fails at
+All `@capacitor/*` packages must share a major version. A plugin on v7 with a core on v8 fails at
 Gradle sync with an error that names neither package.
 
 ---

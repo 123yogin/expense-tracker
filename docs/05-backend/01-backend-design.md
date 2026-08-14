@@ -10,13 +10,13 @@
 | Concern | Choice | Version | Why |
 | --- | --- | --- | --- |
 | Language | Python | 3.12 | Owner's stated preference (C-3); good typing story |
-| Framework | FastAPI | ≥0.115 | Typed, async, generates the OpenAPI the client is built from |
-| Server | uvicorn | ≥0.32 | Standard ASGI; `--workers 1` is correct for SQLite |
-| ORM | SQLModel over SQLAlchemy 2.0 | ≥0.0.22 | One class per table, Pydantic-native (ADR-001) |
-| Migrations | Alembic | ≥1.14 | The only sanctioned way the schema changes |
-| Validation | Pydantic v2 | ≥2.9 | Rust-backed; validation is not a bottleneck |
-| Auth | `python-jose` + `argon2-cffi` | — | JWT + Argon2id (NFR-044) |
-| Scheduler | APScheduler | ≥3.10 | In-process; no Celery, no broker, no Redis |
+| Framework | FastAPI | 0.141 | Typed, async, generates the OpenAPI the client is built from |
+| Server | uvicorn | 0.52 | Standard ASGI; `--workers 1` is correct for SQLite |
+| ORM | SQLModel over SQLAlchemy 2.0 | 0.0.39 | One class per table, Pydantic-native (ADR-001) |
+| Migrations | Alembic | 1.19 | The only sanctioned way the schema changes |
+| Validation | Pydantic v2 | 2.13 | Rust-backed; validation is not a bottleneck |
+| Auth | `pyjwt` + `argon2-cffi` | 2.13 / 25.1 | JWT + Argon2id (NFR-044). **Not** `python-jose` — see ADR-012 |
+| Scheduler | APScheduler | 3.11 | In-process; no Celery, no broker, no Redis |
 | Testing | pytest, pytest-asyncio, httpx | — | |
 | Lint/format | ruff | ≥0.7 | Replaces black + isort + flake8 |
 | Types | mypy | ≥1.13 | `--strict` on `services/` and `models/` |

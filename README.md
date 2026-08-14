@@ -30,9 +30,9 @@ an expense slower?" test.** If it does, it goes to Settings or gets cut.
 | --- | --- | --- |
 | Backend | Python 3.12 + FastAPI + SQLModel + Alembic | Typed, fast, auto-generated OpenAPI |
 | Database | SQLite (WAL) — Postgres-ready via SQLAlchemy | Single user; a file you can back up anywhere |
-| Frontend | React 19 + Vite 6 + TypeScript + Tailwind | Fast HMR, tiny bundle, one codebase for web + APK |
+| Frontend | React 19 + Vite 8 + TypeScript + Tailwind | Fast HMR, tiny bundle, one codebase for web + APK |
 | Local store | Dexie (IndexedDB) + outbox queue | True offline-first; the app never blocks on network |
-| Mobile | Capacitor 7 (Android first) | Wraps the same Vite build into an APK, native notifications |
+| Mobile | Capacitor 8 (Android first) | Wraps the same Vite build into an APK, native notifications |
 | Notifications | `@capacitor/local-notifications` | On-device — no push server, no Firebase |
 | CI/CD | GitHub Actions | Tests + signed APK on tag, attached to a GitHub Release |
 

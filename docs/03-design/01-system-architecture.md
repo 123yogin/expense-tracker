@@ -273,7 +273,7 @@ required, this ADR is superseded.
 **Status:** Accepted · **Date:** 2026-08-14
 **Context:** Owner specified Capacitor. Validating the choice: one codebase must serve web and
 Android, with native notifications.
-**Decision:** Capacitor 7 wrapping the same Vite build served to the web.
+**Decision:** Capacitor 8 wrapping the same Vite build served to the web.
 **Consequences:** One codebase, one test suite, one design system. Native performance is
 WebView-bound — acceptable for a form-and-list app, and NFR-001/003 keep it honest. A plain PWA
 was rejected because reliable scheduled notifications on Android are not achievable without a
@@ -310,6 +310,20 @@ incoming server version.
 is: writes are small and whole-record, deletes are soft, and every superseded version is retained
 in `expense_revision` for 30 days so nothing is truly unrecoverable. If multi-device usage becomes
 real, revisit with per-field merge or CRDTs.
+
+### ADR-012 — PyJWT, not python-jose
+**Status:** Accepted · **Date:** 2026-08-14
+**Context:** The initial dependency pin was `python-jose[cryptography]`, the historically common
+choice in FastAPI tutorials. The first `pip-audit --strict` run in CI failed on it:
+PYSEC-2024-232 and PYSEC-2024-233 (fixed in 3.4.0), plus **PYSEC-2025-185 with no fix available**.
+It also pulls `ecdsa`, which carries its own unfixed PYSEC-2026-1325. The project is effectively
+unmaintained.
+**Decision:** Use `pyjwt` for JWT encode/decode. Argon2 hashing is unaffected (`argon2-cffi`).
+**Consequences:** No known-vulnerable dependency in the auth path, and one fewer transitive
+package (`ecdsa` disappears with `python-jose`). The API surface differs slightly —
+`jwt.encode/decode` rather than `jose.jwt` — which is confined to `app/core/security.py`.
+This is why NFR-047 (weekly `pip-audit`, criticals in 7 days) is a gate rather than a habit:
+it caught this before a line of auth code was written.
 
 ### ADR-011 — Alert dedupe enforced by a unique index
 **Status:** Accepted · **Date:** 2026-08-14

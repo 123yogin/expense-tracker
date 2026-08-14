@@ -10,8 +10,8 @@
 | Concern | Choice | Why |
 | --- | --- | --- |
 | Framework | React 19 | Owner's preference (C-3); `useOptimistic` and Actions fit the write path |
-| Build | Vite 6 | Fast HMR; `dist/` is exactly what Capacitor wants |
-| Language | TypeScript 5.6, `strict` | NFR-081 |
+| Build | Vite 8 | Fast HMR; `dist/` is exactly what Capacitor wants |
+| Language | TypeScript 5.9, `strict` | NFR-081 |
 | Styling | Tailwind CSS 4 | No runtime CSS-in-JS; tokens live in one file |
 | Routing | React Router 7 | Five routes; a framework router would be overkill |
 | Server state | TanStack Query 5 | Caching, retries, invalidation — solved |
