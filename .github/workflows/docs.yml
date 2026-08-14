@@ -1,0 +1,83 @@
+name: Docs
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  validate:
+    name: Validate spec and links
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - run: pip install pyyaml
+
+      - name: openapi.yaml parses and every $ref resolves
+        run: |
+          python - <<'PY'
+          import sys, yaml
+          spec = yaml.safe_load(open('docs/04-api/openapi.yaml'))
+          print(f"openapi {spec['openapi']} | paths {len(spec['paths'])} "
+                f"| schemas {len(spec['components']['schemas'])}")
+
+          refs = []
+          def walk(node):
+              if isinstance(node, dict):
+                  for k, v in node.items():
+                      if k == '$ref':
+                          refs.append(v)
+                      walk(v)
+              elif isinstance(node, list):
+                  for v in node:
+                      walk(v)
+          walk(spec)
+
+          missing = []
+          for ref in set(refs):
+              cur = spec
+              for part in ref.removeprefix('#/').split('/'):
+                  cur = cur.get(part) if isinstance(cur, dict) else None
+                  if cur is None:
+                      missing.append(ref)
+                      break
+          if missing:
+              print('BROKEN $refs:', *sorted(missing), sep='\n  ')
+              sys.exit(1)
+          print(f'all {len(set(refs))} $refs resolve')
+          PY
+
+      - name: Relative markdown links resolve
+        run: |
+          python - <<'PY'
+          import re, sys, pathlib
+          bad = []
+          for md in list(pathlib.Path('docs').rglob('*.md')) + [pathlib.Path('README.md')]:
+              for m in re.finditer(r'\[[^\]]*\]\(([^)#]+?)(?:#[^)]*)?\)', md.read_text()):
+                  link = m.group(1)
+                  if link.startswith(('http', 'mailto:')):
+                      continue
+                  if not (md.parent / link).resolve().exists():
+                      bad.append(f'{md}: {link}')
+          if bad:
+              print('BROKEN LINKS:', *bad, sep='\n  ')
+              sys.exit(1)
+          print('all relative links resolve')
+          PY
+
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

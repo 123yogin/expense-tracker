@@ -1,0 +1,1325 @@
+openapi: 3.1.0
+
+info:
+  title: Paisa API
+  version: 1.0.0
+  description: |
+    Single-user, offline-first expense tracker API.
+
+    Conventions (see docs/04-api/01-api-design-guide.md):
+      * All money is an INTEGER count of minor units (paise), suffixed `_minor`.
+      * `spent_on` / `period_*` are local calendar dates (YYYY-MM-DD), no timezone.
+      * `created_at` / `updated_at` are RFC 3339 UTC instants with `Z`.
+      * Date ranges are INCLUSIVE on both ends.
+      * All mutating requests accept an `Idempotency-Key` header.
+      * Pagination is keyset/cursor based, never offset.
+  contact:
+    name: Yogin Parmar
+
+servers:
+  - url: http://localhost:8000/api/v1
+    description: Local development
+  - url: https://paisa.example.com/api/v1
+    description: Self-hosted production
+
+tags:
+  - name: health
+  - name: auth
+  - name: expenses
+  - name: categories
+  - name: plans
+  - name: budgets
+  - name: reminders
+  - name: insights
+  - name: settings
+  - name: sync
+  - name: data
+
+security:
+  - bearerAuth: []
+
+paths:
+
+  # ───────────────────────────── health ─────────────────────────────
+  /health:
+    get:
+      tags: [health]
+      summary: Liveness, version and migration head
+      operationId: getHealth
+      security: []
+      responses:
+        '200':
+          description: Healthy
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
+        '503':
+          description: Degraded — database unreachable or migrations pending
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
+
+  # ────────────────────────────── auth ──────────────────────────────
+  /auth/login:
+    post:
+      tags: [auth]
+      summary: Obtain an access/refresh token pair
+      operationId: login
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:    { type: string, format: email }
+                password: { type: string, minLength: 8 }
+      responses:
+        '200':
+          description: Authenticated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenPair' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /auth/refresh:
+    post:
+      tags: [auth]
+      summary: Rotate the refresh token
+      description: |
+        Returns a new pair and invalidates the presented token. Replaying an
+        already-used refresh token revokes the entire token family.
+      operationId: refreshToken
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token: { type: string }
+      responses:
+        '200':
+          description: Rotated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenPair' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /auth/logout:
+    post:
+      tags: [auth]
+      summary: Revoke a refresh token
+      operationId: logout
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token: { type: string }
+      responses:
+        '204': { description: Revoked }
+
+  # ──────────────────────────── expenses ────────────────────────────
+  /expenses:
+    get:
+      tags: [expenses]
+      summary: List expenses
+      operationId: listExpenses
+      parameters:
+        - { name: from,           in: query, schema: { type: string, format: date } }
+        - { name: to,             in: query, schema: { type: string, format: date } }
+        - name: category_ids
+          in: query
+          description: Comma-separated category ids, OR-combined
+          schema: { type: array, items: { type: string, format: uuid } }
+          style: form
+          explode: false
+        - { name: q,              in: query, schema: { type: string, maxLength: 140 } }
+        - { name: payment_method, in: query, schema: { $ref: '#/components/schemas/PaymentMethod' } }
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/Cursor' }
+      responses:
+        '200':
+          description: A page of expenses
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, has_more]
+                properties:
+                  items:       { type: array, items: { $ref: '#/components/schemas/Expense' } }
+                  next_cursor: { type: [string, 'null'] }
+                  has_more:    { type: boolean }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+    post:
+      tags: [expenses]
+      summary: Create an expense
+      description: |
+        The client supplies `id` (UUIDv7). Replaying the same id with an identical
+        body returns 200 with the existing resource rather than 409.
+      operationId: createExpense
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExpenseCreate' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExpenseWriteResult' }
+        '200':
+          description: Idempotent replay — the existing resource
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExpenseWriteResult' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /expenses/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/EntityId' }
+    get:
+      tags: [expenses]
+      summary: Read one expense
+      operationId: getExpense
+      responses:
+        '200':
+          description: The expense
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Expense' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [expenses]
+      summary: Update an expense
+      description: Omitted fields are unchanged; explicit null clears a nullable field.
+      operationId: updateExpense
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExpenseUpdate' }
+      responses:
+        '200':
+          description: Updated, with any alerts the change triggered
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExpenseWriteResult' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+    delete:
+      tags: [expenses]
+      summary: Soft-delete an expense
+      description: Returns 204 even if already deleted or unknown — the desired state is "gone".
+      operationId: deleteExpense
+      responses:
+        '204': { description: Deleted }
+
+  /expenses/summary:
+    get:
+      tags: [expenses]
+      summary: Totals for a period
+      operationId: getExpenseSummary
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to,   in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        '200':
+          description: Summary
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExpenseSummary' }
+
+  # ─────────────────────────── categories ───────────────────────────
+  /categories:
+    get:
+      tags: [categories]
+      summary: List categories
+      operationId: listCategories
+      parameters:
+        - name: order
+          in: query
+          description: usage = 30-day frequency descending (drives the log-screen chip order)
+          schema: { type: string, enum: [usage, name, manual], default: usage }
+        - { name: include_archived, in: query, schema: { type: boolean, default: false } }
+      responses:
+        '200':
+          description: Categories
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Category' } }
+    post:
+      tags: [categories]
+      summary: Create a category
+      operationId: createCategory
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CategoryCreate' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Category' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /categories/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/EntityId' }
+    patch:
+      tags: [categories]
+      summary: Update or archive a category
+      description: Set archived_at to a timestamp to archive, null to restore. System categories cannot be archived or renamed.
+      operationId: updateCategory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CategoryUpdate' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Category' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  # ───────────────────────────── plans ──────────────────────────────
+  /plans:
+    get:
+      tags: [plans]
+      summary: List plans
+      operationId: listPlans
+      parameters:
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/Cursor' }
+      responses:
+        '200':
+          description: Plans
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:       { type: array, items: { $ref: '#/components/schemas/Plan' } }
+                  next_cursor: { type: [string, 'null'] }
+                  has_more:    { type: boolean }
+    post:
+      tags: [plans]
+      summary: Create a plan with allocations
+      description: Over-allocation returns 201 with a warning, never an error.
+      operationId: createPlan
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlanCreate' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlanWriteResult' }
+        '409':
+          description: The period overlaps an existing plan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /plans/current:
+    get:
+      tags: [plans]
+      summary: The plan covering today, with computed envelope status
+      operationId: getCurrentPlan
+      responses:
+        '200':
+          description: Current plan and status
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlanWithStatus' }
+        '404':
+          description: No plan covers today
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /plans/copy:
+    post:
+      tags: [plans]
+      summary: Build a draft plan from a previous one
+      description: |
+        Returns an unsaved draft with carried-in amounts computed and archived
+        categories dropped. The client edits it, then POSTs /plans.
+      operationId: copyPlan
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [source_plan_id, new_period_start]
+              properties:
+                source_plan_id:   { type: string, format: uuid }
+                new_period_start: { type: string, format: date }
+      responses:
+        '200':
+          description: Draft plan (not persisted)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlanCreate' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /plans/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/EntityId' }
+    patch:
+      tags: [plans]
+      summary: Edit a plan mid-period
+      description: Supplying `allocations` replaces the whole set. Never recomputes carried_in_minor.
+      operationId: updatePlan
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlanUpdate' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlanWriteResult' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [plans]
+      summary: Soft-delete a plan
+      operationId: deletePlan
+      responses:
+        '204': { description: Deleted }
+
+  # ──────────────────────────── budgets ─────────────────────────────
+  /budgets:
+    get:
+      tags: [budgets]
+      summary: List budgets
+      operationId: listBudgets
+      responses:
+        '200':
+          description: Budgets
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Budget' } }
+    post:
+      tags: [budgets]
+      summary: Create a budget
+      operationId: createBudget
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BudgetCreate' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Budget' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /budgets/status:
+    get:
+      tags: [budgets]
+      summary: Every budget with its current-period status
+      operationId: getBudgetStatus
+      responses:
+        '200':
+          description: Budget statuses
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/BudgetWithStatus' } }
+
+  /budgets/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/EntityId' }
+    patch:
+      tags: [budgets]
+      summary: Update a budget
+      operationId: updateBudget
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BudgetUpdate' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Budget' }
+    delete:
+      tags: [budgets]
+      summary: Soft-delete a budget
+      operationId: deleteBudget
+      responses:
+        '204': { description: Deleted }
+
+  # ─────────────────────────── reminders ────────────────────────────
+  /reminders:
+    get:
+      tags: [reminders]
+      summary: List reminder settings
+      description: The server stores reminder settings; scheduling and delivery are client-side.
+      operationId: listReminders
+      responses:
+        '200':
+          description: Reminders
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Reminder' } }
+
+  /reminders/{kind}:
+    parameters:
+      - name: kind
+        in: path
+        required: true
+        schema: { type: string, enum: [daily_log, weekly_plan] }
+    put:
+      tags: [reminders]
+      summary: Replace one reminder's settings
+      operationId: putReminder
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReminderInput' }
+      responses:
+        '200':
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Reminder' }
+
+  # ─────────────────────────── insights ─────────────────────────────
+  /insights/weekly:
+    get:
+      tags: [insights]
+      summary: Weekly summary and daily series
+      operationId: getWeeklyInsights
+      parameters:
+        - name: week_of
+          in: query
+          description: Any date within the desired week. Defaults to today.
+          schema: { type: string, format: date }
+      responses:
+        '200':
+          description: Insights
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WeeklyInsights' }
+
+  # ─────────────────────────── settings ─────────────────────────────
+  /settings:
+    get:
+      tags: [settings]
+      summary: Read settings
+      operationId: getSettings
+      responses:
+        '200':
+          description: Settings
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Settings' }
+    patch:
+      tags: [settings]
+      summary: Update settings
+      operationId: updateSettings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SettingsUpdate' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Settings' }
+
+  # ───────────────────────────── sync ───────────────────────────────
+  /sync/push:
+    post:
+      tags: [sync]
+      summary: Apply a batch of client operations
+      description: |
+        Partial success by design: one invalid operation must never block the rest
+        of the batch. Every operation gets its own result.
+      operationId: syncPush
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [operations]
+              properties:
+                operations:
+                  type: array
+                  maxItems: 200
+                  items: { $ref: '#/components/schemas/SyncOperation' }
+      responses:
+        '200':
+          description: Per-operation results
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SyncPushResult' }
+
+  /sync/pull:
+    get:
+      tags: [sync]
+      summary: Entities changed since a cursor, including tombstones
+      operationId: syncPull
+      parameters:
+        - { name: since, in: query, required: true, schema: { type: string, format: date-time } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 500 } }
+      responses:
+        '200':
+          description: Changes
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SyncPullResult' }
+
+  /sync/alerts:
+    post:
+      tags: [sync]
+      summary: Push locally-fired alert ledger rows
+      description: |
+        Deduped server-side by UNIQUE(budget_id, period_key, threshold_pct), which is
+        what prevents a second notification when an offline expense finally syncs.
+      operationId: syncAlerts
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [alerts]
+              properties:
+                alerts: { type: array, items: { $ref: '#/components/schemas/AlertEventInput' } }
+      responses:
+        '200':
+          description: Accepted count and how many were already known
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accepted:   { type: integer }
+                  duplicates: { type: integer }
+
+  # ───────────────────────────── data ───────────────────────────────
+  /export/csv:
+    get:
+      tags: [data]
+      summary: Export expenses as CSV
+      description: 'Frozen column order: date,category,amount,note,payment_method. UTF-8 with BOM.'
+      operationId: exportCsv
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to,   in: query, schema: { type: string, format: date } }
+      responses:
+        '200':
+          description: CSV file
+          content:
+            text/csv:
+              schema: { type: string }
+
+  /backup:
+    get:
+      tags: [data]
+      summary: Full JSON backup of every table
+      operationId: getBackup
+      responses:
+        '200':
+          description: Backup document
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Backup' }
+
+  /restore:
+    post:
+      tags: [data]
+      summary: Restore from a backup document
+      description: Clients must call with dry_run true first and show the counts for confirmation.
+      operationId: restore
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode, backup]
+              properties:
+                mode:    { type: string, enum: [merge, replace] }
+                dry_run: { type: boolean, default: true }
+                backup:  { $ref: '#/components/schemas/Backup' }
+      responses:
+        '200':
+          description: Result, or the projected result when dry_run is true
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RestoreResult' }
+        '422':
+          description: Unsupported schema version
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+# ═══════════════════════════════ components ═══════════════════════════════
+components:
+
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    EntityId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+    Cursor:
+      name: cursor
+      in: query
+      description: Opaque keyset cursor from a previous response. Never construct one.
+      schema: { type: string }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: For single-entity writes this is the entity's own UUIDv7.
+      schema: { type: string, maxLength: 128 }
+
+  responses:
+    Unauthorized:
+      description: Missing, invalid or expired credentials
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    Forbidden:
+      description: Not permitted
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    NotFound:
+      description: No such resource
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    Conflict:
+      description: Conflicts with existing state
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    ValidationError:
+      description: Field validation failed
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    RateLimited:
+      description: Too many requests
+      headers:
+        Retry-After:
+          schema: { type: integer }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  schemas:
+
+    # ---------- primitives ----------
+    MinorAmount:
+      type: integer
+      format: int64
+      minimum: 0
+      maximum: 1000000000
+      description: Money as an integer count of minor units (paise). Never a float.
+
+    Percent:
+      type: string
+      pattern: '^-?\d+\.\d{2}$'
+      description: Decimal percentage as a string with 2 dp, e.g. "81.25".
+
+    PaymentMethod:
+      type: string
+      enum: [cash, upi, card, netbanking, other]
+
+    PeriodType:
+      type: string
+      enum: [weekly, monthly, custom]
+
+    Band:
+      type: string
+      enum: [ok, warning, over]
+      description: ok <80%, warning 80–99%, over >=100%.
+
+    # ---------- errors ----------
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum:
+                - MALFORMED_REQUEST
+                - UNAUTHENTICATED
+                - TOKEN_EXPIRED
+                - FORBIDDEN
+                - NOT_FOUND
+                - PLAN_PERIOD_OVERLAP
+                - CATEGORY_NAME_TAKEN
+                - IDEMPOTENCY_KEY_REUSE
+                - VALIDATION_ERROR
+                - SCHEMA_VERSION_UNSUPPORTED
+                - RATE_LIMITED
+                - INTERNAL_ERROR
+                - SERVICE_UNAVAILABLE
+            message:    { type: string }
+            request_id: { type: string }
+            details:
+              type: array
+              items:
+                type: object
+                properties:
+                  field:   { type: string }
+                  code:    { type: string }
+                  message: { type: string }
+
+    # ---------- health / auth ----------
+    Health:
+      type: object
+      required: [status, version, db, server_time]
+      properties:
+        status:  { type: string, enum: [ok, degraded] }
+        version: { type: string }
+        db:
+          type: object
+          properties:
+            connected:      { type: boolean }
+            migration_head: { type: [string, 'null'] }
+        server_time: { type: string, format: date-time }
+
+    TokenPair:
+      type: object
+      required: [access_token, refresh_token, token_type, expires_in]
+      properties:
+        access_token:  { type: string }
+        refresh_token: { type: string }
+        token_type:    { type: string, enum: [bearer] }
+        expires_in:    { type: integer, description: Access token lifetime in seconds }
+        user:          { $ref: '#/components/schemas/User' }
+
+    User:
+      type: object
+      properties:
+        id:           { type: string, format: uuid }
+        email:        { type: string, format: email }
+        display_name: { type: [string, 'null'] }
+
+    # ---------- expenses ----------
+    Expense:
+      type: object
+      required: [id, amount_minor, currency, category_id, spent_on, created_at, updated_at]
+      properties:
+        id:                { type: string, format: uuid }
+        amount_minor:      { $ref: '#/components/schemas/MinorAmount' }
+        currency:          { type: string, minLength: 3, maxLength: 3, default: INR }
+        category_id:       { type: string, format: uuid }
+        spent_on:          { type: string, format: date }
+        note:              { type: [string, 'null'], maxLength: 140 }
+        payment_method:    { $ref: '#/components/schemas/PaymentMethod' }
+        source:            { type: string, enum: [manual, import, restore] }
+        client_created_at: { type: [string, 'null'], format: date-time }
+        created_at:        { type: string, format: date-time }
+        updated_at:        { type: string, format: date-time }
+        deleted_at:        { type: [string, 'null'], format: date-time }
+
+    ExpenseCreate:
+      type: object
+      required: [id, amount_minor, category_id, spent_on]
+      additionalProperties: false
+      properties:
+        id:                { type: string, format: uuid }
+        amount_minor:
+          allOf: [{ $ref: '#/components/schemas/MinorAmount' }]
+          minimum: 1
+          description: Must be greater than zero.
+        currency:          { type: string, default: INR }
+        category_id:       { type: string, format: uuid }
+        spent_on:          { type: string, format: date }
+        note:              { type: [string, 'null'], maxLength: 140 }
+        payment_method:    { $ref: '#/components/schemas/PaymentMethod' }
+        client_created_at: { type: string, format: date-time }
+
+    ExpenseUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        amount_minor:   { allOf: [{ $ref: '#/components/schemas/MinorAmount' }], minimum: 1 }
+        category_id:    { type: string, format: uuid }
+        spent_on:       { type: string, format: date }
+        note:           { type: [string, 'null'], maxLength: 140 }
+        payment_method: { $ref: '#/components/schemas/PaymentMethod' }
+
+    ExpenseWriteResult:
+      type: object
+      required: [expense, alerts]
+      properties:
+        expense: { $ref: '#/components/schemas/Expense' }
+        alerts:
+          type: array
+          description: Threshold alerts this write triggered, for client ledger reconciliation.
+          items: { $ref: '#/components/schemas/AlertEvent' }
+
+    ExpenseSummary:
+      type: object
+      properties:
+        period_start: { type: string, format: date }
+        period_end:   { type: string, format: date }
+        total_minor:  { $ref: '#/components/schemas/MinorAmount' }
+        count:        { type: integer }
+        by_category:
+          type: array
+          items:
+            type: object
+            properties:
+              category_id: { type: string, format: uuid }
+              total_minor: { $ref: '#/components/schemas/MinorAmount' }
+              count:       { type: integer }
+              percent:     { $ref: '#/components/schemas/Percent' }
+        by_day:
+          type: array
+          items:
+            type: object
+            properties:
+              date:        { type: string, format: date }
+              total_minor: { $ref: '#/components/schemas/MinorAmount' }
+              count:       { type: integer }
+
+    # ---------- categories ----------
+    Category:
+      type: object
+      required: [id, name, icon, color, is_system]
+      properties:
+        id:              { type: string, format: uuid }
+        name:            { type: string, maxLength: 32 }
+        icon:            { type: string }
+        color:           { type: string, pattern: '^#[0-9A-Fa-f]{6}$' }
+        is_system:       { type: boolean }
+        sort_order:      { type: integer }
+        pinned_order:    { type: [integer, 'null'], minimum: 1, maximum: 3 }
+        archived_at:     { type: [string, 'null'], format: date-time }
+        usage_count_30d: { type: integer }
+        created_at:      { type: string, format: date-time }
+        updated_at:      { type: string, format: date-time }
+
+    CategoryCreate:
+      type: object
+      required: [id, name, icon, color]
+      additionalProperties: false
+      properties:
+        id:    { type: string, format: uuid }
+        name:  { type: string, maxLength: 32, minLength: 1 }
+        icon:  { type: string }
+        color: { type: string, pattern: '^#[0-9A-Fa-f]{6}$' }
+
+    CategoryUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        name:         { type: string, maxLength: 32, minLength: 1 }
+        icon:         { type: string }
+        color:        { type: string, pattern: '^#[0-9A-Fa-f]{6}$' }
+        sort_order:   { type: integer }
+        pinned_order: { type: [integer, 'null'], minimum: 1, maximum: 3 }
+        archived_at:  { type: [string, 'null'], format: date-time }
+
+    # ---------- plans ----------
+    Plan:
+      type: object
+      required: [id, period_start, period_end, period_type, income_minor, rollover_policy]
+      properties:
+        id:              { type: string, format: uuid }
+        period_start:    { type: string, format: date }
+        period_end:      { type: string, format: date }
+        period_type:     { $ref: '#/components/schemas/PeriodType' }
+        income_minor:    { $ref: '#/components/schemas/MinorAmount' }
+        rollover_policy: { type: string, enum: [none, carry] }
+        note:            { type: [string, 'null'], maxLength: 200 }
+        allocations:     { type: array, items: { $ref: '#/components/schemas/PlanAllocation' } }
+        created_at:      { type: string, format: date-time }
+        updated_at:      { type: string, format: date-time }
+
+    PlanAllocation:
+      type: object
+      required: [id, category_id, allocated_minor]
+      properties:
+        id:               { type: string, format: uuid }
+        category_id:      { type: string, format: uuid }
+        allocated_minor:  { $ref: '#/components/schemas/MinorAmount' }
+        carried_in_minor: { $ref: '#/components/schemas/MinorAmount' }
+        is_fixed:         { type: boolean, default: false }
+        creates_budget:   { type: boolean, default: true }
+
+    PlanCreate:
+      type: object
+      required: [id, period_start, period_end, income_minor, allocations]
+      properties:
+        id:              { type: string, format: uuid }
+        period_start:    { type: string, format: date }
+        period_end:      { type: string, format: date }
+        period_type:     { $ref: '#/components/schemas/PeriodType' }
+        income_minor:    { $ref: '#/components/schemas/MinorAmount' }
+        rollover_policy: { type: string, enum: [none, carry], default: none }
+        note:            { type: [string, 'null'], maxLength: 200 }
+        allocations:     { type: array, items: { $ref: '#/components/schemas/PlanAllocation' } }
+
+    PlanUpdate:
+      type: object
+      properties:
+        income_minor:    { $ref: '#/components/schemas/MinorAmount' }
+        rollover_policy: { type: string, enum: [none, carry] }
+        note:            { type: [string, 'null'], maxLength: 200 }
+        allocations:
+          type: array
+          description: Replaces the whole allocation set when present.
+          items: { $ref: '#/components/schemas/PlanAllocation' }
+
+    PlanWriteResult:
+      type: object
+      properties:
+        plan:     { $ref: '#/components/schemas/Plan' }
+        warnings: { type: array, items: { $ref: '#/components/schemas/Warning' } }
+        budgets_synced: { type: integer }
+
+    Warning:
+      type: object
+      properties:
+        code:     { type: string, enum: [OVER_ALLOCATED, CATEGORY_ARCHIVED] }
+        message:  { type: string }
+        severity: { type: string, enum: [info, warning] }
+
+    EnvelopeStatus:
+      type: object
+      properties:
+        category_id:        { type: string, format: uuid }
+        allocated_minor:    { $ref: '#/components/schemas/MinorAmount' }
+        carried_in_minor:   { $ref: '#/components/schemas/MinorAmount' }
+        effective_minor:    { $ref: '#/components/schemas/MinorAmount' }
+        spent_minor:        { $ref: '#/components/schemas/MinorAmount' }
+        remaining_minor:    { $ref: '#/components/schemas/MinorAmount' }
+        overspent_minor:    { $ref: '#/components/schemas/MinorAmount' }
+        percent:            { $ref: '#/components/schemas/Percent' }
+        band:               { $ref: '#/components/schemas/Band' }
+        safe_per_day_minor: { $ref: '#/components/schemas/MinorAmount' }
+
+    PlanStatus:
+      type: object
+      properties:
+        days_left:            { type: integer, minimum: 0 }
+        income_minor:         { $ref: '#/components/schemas/MinorAmount' }
+        allocated_minor:      { $ref: '#/components/schemas/MinorAmount' }
+        unallocated_minor:    { type: integer, description: May be negative when over-allocated. }
+        over_allocated_minor: { $ref: '#/components/schemas/MinorAmount' }
+        spent_minor:          { $ref: '#/components/schemas/MinorAmount' }
+        remaining_minor:      { $ref: '#/components/schemas/MinorAmount' }
+        envelopes:            { type: array, items: { $ref: '#/components/schemas/EnvelopeStatus' } }
+
+    PlanWithStatus:
+      type: object
+      properties:
+        plan:   { $ref: '#/components/schemas/Plan' }
+        status: { $ref: '#/components/schemas/PlanStatus' }
+
+    # ---------- budgets ----------
+    Budget:
+      type: object
+      required: [id, limit_minor, period_type, thresholds, is_active]
+      properties:
+        id:             { type: string, format: uuid }
+        category_id:    { type: [string, 'null'], format: uuid, description: null = overall budget }
+        limit_minor:    { allOf: [{ $ref: '#/components/schemas/MinorAmount' }], minimum: 1 }
+        period_type:    { type: string, enum: [weekly, monthly] }
+        thresholds:
+          type: array
+          maxItems: 5
+          items: { type: integer, minimum: 1 }
+          default: [80, 100]
+        is_active:      { type: boolean }
+        source_plan_id: { type: [string, 'null'], format: uuid }
+        created_at:     { type: string, format: date-time }
+        updated_at:     { type: string, format: date-time }
+
+    BudgetCreate:
+      type: object
+      required: [id, limit_minor, period_type]
+      additionalProperties: false
+      properties:
+        id:          { type: string, format: uuid }
+        category_id: { type: [string, 'null'], format: uuid }
+        limit_minor: { allOf: [{ $ref: '#/components/schemas/MinorAmount' }], minimum: 1 }
+        period_type: { type: string, enum: [weekly, monthly] }
+        thresholds:  { type: array, maxItems: 5, items: { type: integer, minimum: 1 } }
+
+    BudgetUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        limit_minor: { allOf: [{ $ref: '#/components/schemas/MinorAmount' }], minimum: 1 }
+        thresholds:  { type: array, maxItems: 5, items: { type: integer, minimum: 1 } }
+        is_active:   { type: boolean }
+
+    BudgetStatus:
+      type: object
+      properties:
+        period_key:       { type: string, description: 'e.g. 2026-W33 or 2026-08' }
+        period_start:     { type: string, format: date }
+        period_end:       { type: string, format: date }
+        limit_minor:      { $ref: '#/components/schemas/MinorAmount' }
+        spent_minor:      { $ref: '#/components/schemas/MinorAmount' }
+        remaining_minor:  { $ref: '#/components/schemas/MinorAmount' }
+        overspent_minor:  { $ref: '#/components/schemas/MinorAmount' }
+        percent:          { $ref: '#/components/schemas/Percent' }
+        band:             { $ref: '#/components/schemas/Band' }
+        days_left:        { type: integer }
+        fired_thresholds: { type: array, items: { type: integer } }
+
+    BudgetWithStatus:
+      type: object
+      properties:
+        budget: { $ref: '#/components/schemas/Budget' }
+        status: { $ref: '#/components/schemas/BudgetStatus' }
+
+    AlertEvent:
+      type: object
+      properties:
+        budget_id:     { type: string, format: uuid }
+        category_id:   { type: [string, 'null'], format: uuid }
+        period_key:    { type: string }
+        threshold_pct: { type: integer }
+        spent_minor:   { $ref: '#/components/schemas/MinorAmount' }
+        limit_minor:   { $ref: '#/components/schemas/MinorAmount' }
+        percent:       { $ref: '#/components/schemas/Percent' }
+        band:          { $ref: '#/components/schemas/Band' }
+
+    AlertEventInput:
+      type: object
+      required: [id, budget_id, period_key, threshold_pct, fired_at]
+      properties:
+        id:                  { type: string, format: uuid }
+        budget_id:           { type: string, format: uuid }
+        period_key:          { type: string }
+        threshold_pct:       { type: integer }
+        spent_minor_at_fire: { $ref: '#/components/schemas/MinorAmount' }
+        fired_at:            { type: string, format: date-time }
+        channel:             { type: string, enum: [local_notification, in_app_banner, suppressed] }
+        source:              { type: string, enum: [client, server], default: client }
+
+    # ---------- reminders ----------
+    Reminder:
+      type: object
+      properties:
+        id:                    { type: string, format: uuid }
+        kind:                  { type: string, enum: [daily_log, weekly_plan] }
+        is_enabled:            { type: boolean }
+        time_local:            { type: string, pattern: '^([01]\d|2[0-3]):[0-5]\d$' }
+        days_of_week:
+          type: array
+          items: { type: integer, minimum: 1, maximum: 7 }
+          description: ISO-8601 weekdays, 1 = Monday .. 7 = Sunday.
+        suppress_if_satisfied: { type: boolean }
+        last_fired_on:         { type: [string, 'null'], format: date }
+        updated_at:            { type: string, format: date-time }
+
+    ReminderInput:
+      type: object
+      required: [is_enabled, time_local, days_of_week]
+      additionalProperties: false
+      properties:
+        is_enabled:            { type: boolean }
+        time_local:            { type: string, pattern: '^([01]\d|2[0-3]):[0-5]\d$' }
+        days_of_week:          { type: array, items: { type: integer, minimum: 1, maximum: 7 } }
+        suppress_if_satisfied: { type: boolean, default: true }
+
+    # ---------- insights ----------
+    WeeklyInsights:
+      type: object
+      properties:
+        period_start:          { type: string, format: date }
+        period_end:            { type: string, format: date }
+        total_minor:           { $ref: '#/components/schemas/MinorAmount' }
+        previous_total_minor:  { $ref: '#/components/schemas/MinorAmount' }
+        delta_minor:           { type: integer }
+        delta_percent:         { $ref: '#/components/schemas/Percent' }
+        daily_average_minor:   { $ref: '#/components/schemas/MinorAmount' }
+        plan_income_minor:     { type: [integer, 'null'] }
+        plan_allocated_minor:  { type: [integer, 'null'] }
+        by_day:
+          type: array
+          description: Exactly one entry per day in the period, zeros included.
+          items:
+            type: object
+            properties:
+              date:        { type: string, format: date }
+              total_minor: { $ref: '#/components/schemas/MinorAmount' }
+        top_categories:
+          type: array
+          maxItems: 3
+          items:
+            type: object
+            properties:
+              category_id: { type: string, format: uuid }
+              total_minor: { $ref: '#/components/schemas/MinorAmount' }
+              percent:     { $ref: '#/components/schemas/Percent' }
+
+    # ---------- settings ----------
+    Settings:
+      type: object
+      properties:
+        currency:               { type: string, minLength: 3, maxLength: 3 }
+        currency_symbol:        { type: string }
+        week_start:             { type: integer, minimum: 1, maximum: 7 }
+        theme:                  { type: string, enum: [system, light, dark] }
+        default_payment_method: { $ref: '#/components/schemas/PaymentMethod' }
+        app_lock_enabled:       { type: boolean }
+        app_lock_grace_seconds: { type: integer, minimum: 0 }
+        notifications_muted:    { type: boolean }
+        updated_at:             { type: string, format: date-time }
+
+    SettingsUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        currency_symbol:        { type: string }
+        week_start:             { type: integer, minimum: 1, maximum: 7 }
+        theme:                  { type: string, enum: [system, light, dark] }
+        default_payment_method: { $ref: '#/components/schemas/PaymentMethod' }
+        app_lock_enabled:       { type: boolean }
+        app_lock_grace_seconds: { type: integer, minimum: 0 }
+        notifications_muted:    { type: boolean }
+
+    # ---------- sync ----------
+    SyncOperation:
+      type: object
+      required: [entity, op, id]
+      properties:
+        seq:     { type: integer, description: Client outbox sequence; applied in order per id. }
+        entity:  { type: string, enum: [expense, category, plan, budget, reminder, alert] }
+        op:      { type: string, enum: [create, update, delete] }
+        id:      { type: string, format: uuid }
+        payload: { type: object, additionalProperties: true }
+
+    SyncPushResult:
+      type: object
+      properties:
+        results:
+          type: array
+          items:
+            type: object
+            properties:
+              seq:     { type: integer }
+              id:      { type: string, format: uuid }
+              status:  { type: string, enum: [ok, duplicate, invalid, conflict, retry] }
+              message: { type: string }
+              server_version:
+                type: object
+                additionalProperties: true
+                description: Present when status is conflict — the winning server record.
+        alerts:        { type: array, items: { $ref: '#/components/schemas/AlertEvent' } }
+        server_cursor: { type: string, format: date-time }
+
+    SyncPullResult:
+      type: object
+      properties:
+        entities:
+          type: array
+          items:
+            type: object
+            properties:
+              entity:     { type: string }
+              id:         { type: string, format: uuid }
+              updated_at: { type: string, format: date-time }
+              deleted_at: { type: [string, 'null'], format: date-time }
+              data:       { type: [object, 'null'], additionalProperties: true }
+        cursor:   { type: string, format: date-time }
+        has_more: { type: boolean }
+
+    # ---------- data ----------
+    Backup:
+      type: object
+      required: [schema_version, exported_at, data]
+      properties:
+        schema_version: { type: integer }
+        app_version:    { type: string }
+        exported_at:    { type: string, format: date-time }
+        counts:         { type: object, additionalProperties: { type: integer } }
+        data:           { type: object, additionalProperties: true }
+
+    RestoreResult:
+      type: object
+      properties:
+        dry_run:       { type: boolean }
+        would_create:  { type: object, additionalProperties: { type: integer } }
+        would_update:  { type: object, additionalProperties: { type: integer } }
+        would_delete:  { type: object, additionalProperties: { type: integer } }
+        applied:       { type: boolean }
+        warnings:      { type: array, items: { $ref: '#/components/schemas/Warning' } }

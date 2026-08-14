@@ -1,8 +1,8 @@
 # ============================================================
-# Expense Tracker - Git Ignore Rules
+# Expense Tracker — umbrella repo ignore rules
 # ============================================================
 
-# ---- Secrets & Keys (NEVER commit these) ----
+# ---- Secrets & keys (NEVER commit these) ----
 .env
 .env.*
 !.env.example
@@ -10,48 +10,48 @@
 *.key
 *.p12
 *.jks
+*.keystore
 *.pfx
 *.cert
+keystore.properties
+
+# ---- Databases & backups ----
+*.db
+*.db-wal
+*.db-shm
+*.sqlite3
+backups/
 
 # ---- Python ----
 __pycache__/
 **/__pycache__/
 *.py[cod]
-*$py.class
-*.so
-*.egg-info/
-*.egg
-dist/
-build/
-.eggs/
-venv/
-env/
 .venv/
+venv/
 ENV/
-*.whl
+*.egg-info/
 .pytest_cache/
-htmlcov/
-.coverage
-.coverage.*
-coverage.xml
-nosetests.xml
-.tox/
 .mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
 
 # ---- Node.js ----
 node_modules/
 npm-debug.log*
 yarn-debug.log*
-yarn-error.log*
 .pnpm-debug.log*
+.eslintcache
 
-# ---- Build Outputs ----
+# ---- Build outputs ----
 **/dist/
 **/build/
 **/out/
 **/.expo/
-**/web-build/
 *.tsbuildinfo
+*.apk
+*.aab
 
 # ---- IDEs ----
 .vscode/
@@ -59,28 +59,27 @@ yarn-error.log*
 *.swp
 *.swo
 *~
-.project
-.classpath
-.settings/
 
-# ---- OS Files ----
+# ---- OS files ----
 .DS_Store
 Thumbs.db
 desktop.ini
-ehthumbs.db
 
-# ---- Uploads (user data) ----
-uploads/
-!uploads/.gitkeep
-
-# ---- Logs ----
+# ---- Logs & uploads ----
 *.log
 logs/
+uploads/
+!uploads/.gitkeep
 
 # ---- Docker ----
 docker-compose.override.yml
 
-# ---- Sub-projects (each has its own git repo / remote) ----
+# ============================================================
+# Sub-projects — each has its own git repo / remote
+#   backend/  -> 123yogin/expense-tracker-backend
+#   frontend/ -> 123yogin/expense-tracker-frontend
+# They live in this folder for convenience but are NOT tracked here.
+# ============================================================
 /backend/
 /frontend/
 /mobile_frontend/

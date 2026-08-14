@@ -1,175 +1,169 @@
-# 💰 Expense Tracker
+# Paisa — Minimal Daily Expense Tracker
 
-A full-stack personal finance management application with expense tracking, budgeting, income management, smart categorization, and reporting.
+A deliberately tiny, single-user, offline-first expense tracker.
+Log spend in under five seconds. Plan next week's salary. Get told **before** you overspend.
 
-## Architecture
+> **Working name:** Paisa. Rename freely — it appears only in `docs/`, `package.json`,
+> `capacitor.config.ts` and the Android `applicationId`.
+
+---
+
+## What it does (and firmly does not)
+
+| In scope (v1.0) | Out of scope (v1.0) |
+| --- | --- |
+| Log a daily expense in ≤3 taps | Bank / UPI / card auto-import |
+| History with edit, delete, search, filters | Receipt photo OCR |
+| Weekly salary plan + envelope allocation | Multi-user, sharing, households |
+| Budget limits with 80% / 100% / breach alerts | Investments, net worth, loans |
+| Daily log reminder + weekly plan reminder | Multi-currency conversion |
+| Works fully offline, syncs when online | Web dashboards, exports beyond CSV |
+
+The single most important product rule: **every feature must survive the "does this make logging
+an expense slower?" test.** If it does, it goes to Settings or gets cut.
+
+---
+
+## Stack
+
+| Layer | Choice | Why |
+| --- | --- | --- |
+| Backend | Python 3.12 + FastAPI + SQLModel + Alembic | Typed, fast, auto-generated OpenAPI |
+| Database | SQLite (WAL) — Postgres-ready via SQLAlchemy | Single user; a file you can back up anywhere |
+| Frontend | React 19 + Vite 6 + TypeScript + Tailwind | Fast HMR, tiny bundle, one codebase for web + APK |
+| Local store | Dexie (IndexedDB) + outbox queue | True offline-first; the app never blocks on network |
+| Mobile | Capacitor 7 (Android first) | Wraps the same Vite build into an APK, native notifications |
+| Notifications | `@capacitor/local-notifications` | On-device — no push server, no Firebase |
+| CI/CD | GitHub Actions | Tests + signed APK on tag, attached to a GitHub Release |
+
+---
+
+## Documentation map
+
+All planning, design and SDLC artefacts live in [docs/](docs/). Start at
+[docs/00-index.md](docs/00-index.md).
+
+| Phase | Folder | Key documents |
+| --- | --- | --- |
+| Process | [docs/01-sdlc/](docs/01-sdlc/) | SDLC plan, ways of working, Definition of Done |
+| Requirements | [docs/02-requirements/](docs/02-requirements/) | Vision/BRD, PRD, user stories, NFRs, traceability |
+| Design | [docs/03-design/](docs/03-design/) | Architecture, data model, UX flows, notifications, budget engine, offline sync |
+| API | [docs/04-api/](docs/04-api/) | API design guide, endpoint reference, `openapi.yaml` |
+| Backend | [docs/05-backend/](docs/05-backend/) | Backend design, project structure, DB & migrations |
+| Frontend | [docs/06-frontend/](docs/06-frontend/) | Frontend design, component inventory, design system |
+| Mobile | [docs/07-mobile/](docs/07-mobile/) | Capacitor setup, Android build & release |
+| DevOps | [docs/08-devops/](docs/08-devops/) | GitHub Actions CI/CD, environments, deployment runbook |
+| Quality | [docs/09-quality/](docs/09-quality/) | Test strategy, test cases, security & privacy |
+| Delivery | [docs/10-delivery/](docs/10-delivery/) | Roadmap, backlog, risk register |
+
+---
+
+## Repository layout
+
+Three independent repos, following this account's existing convention. `backend/` and
+`frontend/` sit inside this folder for convenience but are **gitignored here** — each has
+its own git repo and remote.
+
+| Repo | Contents | Visibility |
+| --- | --- | --- |
+| **`expense-tracker`** (this one) | Docs, API spec, planning, shared compose config | private |
+| **`expense-tracker-backend`** | FastAPI + SQLModel + SQLite API | private |
+| **`expense-tracker-frontend`** | React + Vite + Capacitor client, Android build | private |
 
 ```
-┌──────────────┐     ┌──────────────┐     ┌──────────────┐
-│   React SPA  │────▶│  Flask API   │────▶│  PostgreSQL  │
-│  (Vite)      │     │              │     │              │
-└──────────────┘     └──────────────┘     └──────────────┘
-       │                    │
-       │              ┌─────┴─────┐
-       │              │ AWS       │
-       └──────────────│ Cognito   │
-                      │ (Auth)    │
-                      └───────────┘
+expense-tracker/                 ← umbrella repo (this)
+├── docs/                        # Every planning + design artefact (read this first)
+├── .github/workflows/docs.yml   # spec validation, link check, secret scan
+├── scripts/                     # bootstrap, seed, backup helpers
+├── .env.example                 # docker-compose config for deployment
+├── SECURITY.md                  # carried over from v1 — see note below
+└── CHANGELOG.md
+
+backend/                         ← expense-tracker-backend (separate repo)
+├── app/
+│   ├── api/v1/                  # HTTP routers — thin, no business logic
+│   ├── core/                    # config, security, errors, time, ids
+│   ├── db/                      # engine + PRAGMAs, session, seed
+│   ├── models/                  # SQLModel tables
+│   ├── schemas/                 # Pydantic request/response DTOs
+│   ├── services/                # business logic (budget engine, plan engine)
+│   └── workers/                 # scheduled jobs
+├── alembic/                     # migrations
+├── tests/fixtures/              # engine_cases.json — SHARED with the frontend
+└── .github/workflows/ci.yml
+
+frontend/                        ← expense-tracker-frontend (separate repo)
+├── src/
+│   ├── app/                     # routing, providers, shell
+│   ├── components/              # shared dumb UI
+│   ├── features/                # expenses | history | plan | budgets | reminders
+│   ├── lib/                     # api client, dexie db, outbox, money/date utils
+│   ├── native/                  # Capacitor bridges (notifications, haptics)
+│   └── styles/
+├── android/                     # generated by `npx cap add android` (committed)
+└── .github/workflows/           # ci.yml · android-debug.yml · release.yml
 ```
 
-### Backend Architecture
+### Prior generation (archived)
 
-```
-backend/
-├── app.py                    # Application factory
-├── config.py                 # Centralized configuration
-├── database.py               # Connection pooling & migrations
-├── auth.py                   # JWT middleware (AWS Cognito)
-├── middleware.py              # Logging, security headers, rate limiting
-├── validators.py             # Input validation
-├── errors.py                 # Error handlers
-│
-├── blueprints/               # Route handlers (one per feature)
-│   ├── categories.py
-│   ├── expenses.py
-│   ├── income.py
-│   ├── budgets.py
-│   ├── reports.py
-│   └── ...
-│
-├── migrations/               # SQL migrations (tracked)
-├── tests/                    # Pytest test suite
-│   ├── conftest.py
-│   └── test_validators.py
-│
-├── requirements.txt
-└── .env.example
-```
+A v1 of this project exists and is archived read-only. It was Flask + PostgreSQL +
+AWS Cognito, with both a Capacitor and a React Native (Expo) client:
 
-## Tech Stack
+`expensetracker-backend` · `expense-tracker-frontend-v1` · `expense-tracker-mobile`
 
-| Component | Technology |
-|-----------|-----------|
-| Backend | Python 3.12, Flask 3.0 |
-| Database | PostgreSQL 16 |
-| Auth | AWS Cognito (JWT) |
-| Frontend | React 18, Vite, TailwindCSS |
-| Mobile | React Native (Expo) |
+`SECURITY.md` in this repo is a **v1 remediation checklist** listing credentials to rotate
+(AWS IAM key, Cognito client secret, Postgres password, Flask secret, EC2 SSH key). Those
+leaked into a local working tree, not into the pushed repos — a history scan of both public
+v1 repos found no live secrets. Confirm the rotations are done, then the file can go.
 
-## Quick Start
+---
 
-### Prerequisites
-
-- Python 3.10+
-- Node.js 18+
-- PostgreSQL 14+ (or Docker)
-
-#### Backend
+## Quick start
 
 ```bash
+# Backend
 cd backend
-
-# 1. Create virtual environment
-python -m venv venv
-source venv/bin/activate  # Linux/Mac
-# venv\Scripts\activate   # Windows
-
-# 2. Install dependencies
+python3.12 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-
-# 3. Configure environment
 cp .env.example .env
-# Edit .env with your database URL, Cognito config, etc.
+alembic upgrade head
+uvicorn app.main:app --reload --port 8000     # docs at http://localhost:8000/docs
 
-# 4. Start development server
-python app.py
-```
-
-#### Frontend
-
-```bash
+# Frontend (new terminal)
 cd frontend
-
-# 1. Install dependencies
 npm install
-
-# 2. Configure environment
 cp .env.example .env
-# Edit .env with your API URL and Cognito public config
+npm run dev                                    # http://localhost:5173
 
-# 3. Start development server
-npm run dev
+# Android APK (local)
+npm run build && npx cap sync android
+npx cap open android                           # or: cd android && ./gradlew assembleDebug
 ```
 
-## Environment Configuration
+Full first-run and release procedure:
+[docs/08-devops/03-deployment-runbook.md](docs/08-devops/03-deployment-runbook.md).
 
-### Backend (.env)
+---
 
-| Variable | Required | Description |
-|----------|----------|-------------|
-| `DATABASE_URL` | ✅ | PostgreSQL connection string |
-| `COGNITO_USER_POOL_ID` | ✅ | AWS Cognito User Pool ID |
-| `COGNITO_REGION` | ✅ | AWS region (e.g., `ap-south-1`) |
-| `COGNITO_APP_CLIENT_ID` | ✅ | Cognito App Client ID (public, no secret) |
-| `FLASK_SECRET_KEY` | ✅ | Random 64-char hex string |
-| `FRONTEND_ORIGINS` | ✅ | Comma-separated CORS origins |
-| `FLASK_DEBUG` | ❌ | `true` for development (default: `false`) |
-| `PORT` | ❌ | API port (default: `5001`) |
-| `LOG_LEVEL` | ❌ | `DEBUG`, `INFO`, `WARNING` (default: `INFO`) |
+## Build order
 
-### Frontend (.env)
+Follow [docs/10-delivery/01-roadmap-and-milestones.md](docs/10-delivery/01-roadmap-and-milestones.md).
+Six milestones, each independently shippable:
 
-| Variable | Required | Description |
-|----------|----------|-------------|
-| `VITE_API_URL` | ✅ | Backend API URL |
-| `VITE_COGNITO_USER_POOL_ID` | ✅ | Cognito User Pool ID |
-| `VITE_COGNITO_REGION` | ✅ | AWS region |
-| `VITE_COGNITO_CLIENT_ID` | ✅ | Cognito App Client ID |
+1. **M0 Walking skeleton** — repo, CI green, `/health` reachable from a debug APK on your phone.
+2. **M1 Log + History** — the only two screens that matter. Offline-first from day one.
+3. **M2 Weekly plan** — income, envelope allocations, safe-to-spend per day.
+4. **M3 Budgets + alerts** — thresholds, the alert dedupe ledger, local notifications.
+5. **M4 Reminders + polish** — daily nudge, weekly plan nudge, insights, CSV export, backup.
+6. **M5 Release** — signed APK from a tag, install on your own device, use it for a week.
 
-> ⚠️ **NEVER put secrets in frontend .env** — all `VITE_` vars are bundled into client JavaScript.
+---
 
-## Running Tests
+## Note on this folder's name
+
+This directory is literally named `Expense tracker ` — with a **trailing space**. Harmless for
+docs, but it will bite you in shell scripts and Gradle paths. Before `git init`:
 
 ```bash
-cd backend
-
-# Run all tests
-pytest
-
-# Run with coverage
-pytest --cov=. --cov-report=html
-
-# Run only unit tests
-pytest -m unit
-
-# Run specific test file
-pytest tests/test_validators.py -v
+cd ~/Desktop/OtherStuff && mv "Expense tracker " "expense-tracker"
 ```
-
-## API Response Format
-
-All endpoints return a consistent JSON structure:
-
-**Success:**
-```json
-{
-    "success": true,
-    "data": { ... },
-    "meta": { "page": 1, "per_page": 50, "total": 200, "total_pages": 4 }
-}
-```
-
-**Error:**
-```json
-{
-    "success": false,
-    "error": {
-        "code": "VALIDATION_ERROR",
-        "message": "Amount must be greater than zero"
-    }
-}
-```
-
-## License
-
-Private project.
