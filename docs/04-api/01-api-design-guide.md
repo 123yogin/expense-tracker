@@ -34,7 +34,7 @@ Conventions every endpoint follows. Read this once; then
 | --- | --- |
 | Field naming | Always `*_minor`. The suffix is the type annotation. |
 | JSON type | `integer`. Not string, not number-with-decimals. |
-| Range | `0 < amount_minor <= 1_000_000_000` (₹10,000,000.00) |
+| Range | `0 <= *_minor <= 1_000_000_000` (₹10,000,000.00) generally. **`ExpenseCreate.amount_minor` overlays `minimum: 1`** (FR-008) — an expense must be strictly positive, but a zero total, a zero remaining and a zero allocation are all legal. |
 | Percentages | `string` decimal with 2 dp: `"81.25"`. A string, so no float rounding survives transport. |
 | Currency | `currency: "INR"` (ISO-4217). Present on every money-bearing resource for future-proofing, single-valued in v1.0. |
 

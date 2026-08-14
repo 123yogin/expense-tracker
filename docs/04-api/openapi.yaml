@@ -886,7 +886,8 @@ components:
         category_id:       { type: string, format: uuid }
         spent_on:          { type: string, format: date }
         note:              { type: [string, 'null'], maxLength: 140 }
-        payment_method:    { $ref: '#/components/schemas/PaymentMethod' }
+        payment_method:
+          oneOf: [{ $ref: '#/components/schemas/PaymentMethod' }, { type: 'null' }]
         source:            { type: string, enum: [manual, import, restore] }
         client_created_at: { type: [string, 'null'], format: date-time }
         created_at:        { type: string, format: date-time }
@@ -903,11 +904,15 @@ components:
           allOf: [{ $ref: '#/components/schemas/MinorAmount' }]
           minimum: 1
           description: Must be greater than zero.
-        currency:          { type: string, default: INR }
+        # minLength/maxLength must match Expense.currency and the DB's
+        # CHECK(length(currency) = 3). Without them a 2-character code passes
+        # validation and fails at the constraint — a 500 where a 422 belongs.
+        currency:          { type: string, minLength: 3, maxLength: 3, default: INR }
         category_id:       { type: string, format: uuid }
         spent_on:          { type: string, format: date }
         note:              { type: [string, 'null'], maxLength: 140 }
-        payment_method:    { $ref: '#/components/schemas/PaymentMethod' }
+        payment_method:
+          oneOf: [{ $ref: '#/components/schemas/PaymentMethod' }, { type: 'null' }]
         client_created_at: { type: string, format: date-time }
 
     ExpenseUpdate:
@@ -918,7 +923,8 @@ components:
         category_id:    { type: string, format: uuid }
         spent_on:       { type: string, format: date }
         note:           { type: [string, 'null'], maxLength: 140 }
-        payment_method: { $ref: '#/components/schemas/PaymentMethod' }
+        payment_method:
+          oneOf: [{ $ref: '#/components/schemas/PaymentMethod' }, { type: 'null' }]
 
     ExpenseWriteResult:
       type: object
@@ -932,6 +938,7 @@ components:
 
     ExpenseSummary:
       type: object
+      required: [period_start, period_end, total_minor, count, by_category, by_day]
       properties:
         period_start: { type: string, format: date }
         period_end:   { type: string, format: date }
@@ -958,7 +965,7 @@ components:
     # ---------- categories ----------
     Category:
       type: object
-      required: [id, name, icon, color, is_system]
+      required: [id, name, icon, color, is_system, created_at, updated_at]
       properties:
         id:              { type: string, format: uuid }
         name:            { type: string, maxLength: 32 }
@@ -996,7 +1003,7 @@ components:
     # ---------- plans ----------
     Plan:
       type: object
-      required: [id, period_start, period_end, period_type, income_minor, rollover_policy]
+      required: [id, period_start, period_end, period_type, income_minor, rollover_policy, created_at, updated_at]
       properties:
         id:              { type: string, format: uuid }
         period_start:    { type: string, format: date }
@@ -1011,7 +1018,8 @@ components:
 
     PlanAllocation:
       type: object
-      required: [id, category_id, allocated_minor]
+      description: An envelope as RETURNED by the server.
+      required: [id, category_id, allocated_minor, carried_in_minor, is_fixed, creates_budget]
       properties:
         id:               { type: string, format: uuid }
         category_id:      { type: string, format: uuid }
@@ -1019,6 +1027,25 @@ components:
         carried_in_minor: { $ref: '#/components/schemas/MinorAmount' }
         is_fixed:         { type: boolean, default: false }
         creates_budget:   { type: boolean, default: true }
+
+    PlanAllocationInput:
+      type: object
+      additionalProperties: false
+      description: |
+        An envelope as SUPPLIED by the client. Deliberately omits `carried_in_minor`.
+
+        That value is what the previous period actually left unspent — the server computes
+        it at plan-creation time and snapshots it (FR-057), and `PATCH /plans/{id}` promises
+        never to recompute it. Accepting it from a request body would let a client assert its
+        own rollover and inflate an envelope by an arbitrary amount, with the server having
+        already committed to not checking. Reusing the response model here was a spec bug.
+      required: [id, category_id, allocated_minor]
+      properties:
+        id:              { type: string, format: uuid }
+        category_id:     { type: string, format: uuid }
+        allocated_minor: { $ref: '#/components/schemas/MinorAmount' }
+        is_fixed:        { type: boolean, default: false }
+        creates_budget:  { type: boolean, default: true }
 
     PlanCreate:
       type: object
@@ -1031,7 +1058,7 @@ components:
         income_minor:    { $ref: '#/components/schemas/MinorAmount' }
         rollover_policy: { type: string, enum: [none, carry], default: none }
         note:            { type: [string, 'null'], maxLength: 200 }
-        allocations:     { type: array, items: { $ref: '#/components/schemas/PlanAllocation' } }
+        allocations:     { type: array, items: { $ref: '#/components/schemas/PlanAllocationInput' } }
 
     PlanUpdate:
       type: object
@@ -1042,10 +1069,11 @@ components:
         allocations:
           type: array
           description: Replaces the whole allocation set when present.
-          items: { $ref: '#/components/schemas/PlanAllocation' }
+          items: { $ref: '#/components/schemas/PlanAllocationInput' }
 
     PlanWriteResult:
       type: object
+      required: [plan, warnings, budgets_synced]
       properties:
         plan:     { $ref: '#/components/schemas/Plan' }
         warnings: { type: array, items: { $ref: '#/components/schemas/Warning' } }
@@ -1060,6 +1088,7 @@ components:
 
     EnvelopeStatus:
       type: object
+      required: [category_id, allocated_minor, carried_in_minor, effective_minor, spent_minor, remaining_minor, overspent_minor, percent, band, safe_per_day_minor]
       properties:
         category_id:        { type: string, format: uuid }
         allocated_minor:    { $ref: '#/components/schemas/MinorAmount' }
@@ -1074,6 +1103,7 @@ components:
 
     PlanStatus:
       type: object
+      required: [days_left, income_minor, allocated_minor, unallocated_minor, over_allocated_minor, spent_minor, remaining_minor, envelopes]
       properties:
         days_left:            { type: integer, minimum: 0 }
         income_minor:         { $ref: '#/components/schemas/MinorAmount' }
@@ -1086,6 +1116,7 @@ components:
 
     PlanWithStatus:
       type: object
+      required: [plan, status]
       properties:
         plan:   { $ref: '#/components/schemas/Plan' }
         status: { $ref: '#/components/schemas/PlanStatus' }
@@ -1130,6 +1161,7 @@ components:
 
     BudgetStatus:
       type: object
+      required: [period_key, period_start, period_end, limit_minor, spent_minor, remaining_minor, overspent_minor, percent, band, days_left, fired_thresholds]
       properties:
         period_key:       { type: string, description: 'e.g. 2026-W33 or 2026-08' }
         period_start:     { type: string, format: date }
@@ -1145,12 +1177,14 @@ components:
 
     BudgetWithStatus:
       type: object
+      required: [budget, status]
       properties:
         budget: { $ref: '#/components/schemas/Budget' }
         status: { $ref: '#/components/schemas/BudgetStatus' }
 
     AlertEvent:
       type: object
+      required: [budget_id, category_id, period_key, threshold_pct, spent_minor, limit_minor, percent, band]
       properties:
         budget_id:     { type: string, format: uuid }
         category_id:   { type: [string, 'null'], format: uuid }
@@ -1177,6 +1211,7 @@ components:
     # ---------- reminders ----------
     Reminder:
       type: object
+      required: [id, kind, is_enabled, time_local, days_of_week, suppress_if_satisfied, last_fired_on, updated_at]
       properties:
         id:                    { type: string, format: uuid }
         kind:                  { type: string, enum: [daily_log, weekly_plan] }
@@ -1203,6 +1238,7 @@ components:
     # ---------- insights ----------
     WeeklyInsights:
       type: object
+      required: [period_start, period_end, total_minor, previous_total_minor, delta_minor, delta_percent, daily_average_minor, plan_income_minor, plan_allocated_minor, by_day, top_categories]
       properties:
         period_start:          { type: string, format: date }
         period_end:            { type: string, format: date }
@@ -1234,6 +1270,7 @@ components:
     # ---------- settings ----------
     Settings:
       type: object
+      required: [currency, currency_symbol, week_start, theme, default_payment_method, app_lock_enabled, app_lock_grace_seconds, notifications_muted, updated_at]
       properties:
         currency:               { type: string, minLength: 3, maxLength: 3 }
         currency_symbol:        { type: string }
@@ -1270,6 +1307,7 @@ components:
 
     SyncPushResult:
       type: object
+      required: [results, alerts, server_cursor]
       properties:
         results:
           type: array
@@ -1289,6 +1327,7 @@ components:
 
     SyncPullResult:
       type: object
+      required: [entities, cursor, has_more]
       properties:
         entities:
           type: array
@@ -1316,6 +1355,7 @@ components:
 
     RestoreResult:
       type: object
+      required: [dry_run, would_create, would_update, would_delete, applied, warnings]
       properties:
         dry_run:       { type: boolean }
         would_create:  { type: object, additionalProperties: { type: integer } }
