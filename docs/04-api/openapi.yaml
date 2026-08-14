@@ -394,7 +394,7 @@ paths:
           description: Draft plan (not persisted)
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/PlanCreate' }
+              schema: { $ref: '#/components/schemas/PlanCopyDraft' }
         '404': { $ref: '#/components/responses/NotFound' }
 
   /plans/{id}:
@@ -664,8 +664,10 @@ paths:
       description: 'Frozen column order: date,category,amount,note,payment_method. UTF-8 with BOM.'
       operationId: exportCsv
       parameters:
-        - { name: from, in: query, schema: { type: string, format: date } }
-        - { name: to,   in: query, schema: { type: string, format: date } }
+        # Required: there is no sensible default range, and "everything" on a five-year
+        # database is not what a user asking for a CSV of last month expects.
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to,   in: query, required: true, schema: { type: string, format: date } }
       responses:
         '200':
           description: CSV file
@@ -825,8 +827,11 @@ components:
                 - TOKEN_EXPIRED
                 - FORBIDDEN
                 - NOT_FOUND
+                - PLAN_NOT_FOUND
                 - PLAN_PERIOD_OVERLAP
                 - CATEGORY_NAME_TAKEN
+                - BUDGET_ALREADY_EXISTS
+                - CONFLICT
                 - IDEMPOTENCY_KEY_REUSE
                 - VALIDATION_ERROR
                 - SCHEMA_VERSION_UNSUPPORTED
@@ -1046,6 +1051,31 @@ components:
         allocated_minor: { $ref: '#/components/schemas/MinorAmount' }
         is_fixed:        { type: boolean, default: false }
         creates_budget:  { type: boolean, default: true }
+
+    PlanCopyDraft:
+      type: object
+      description: |
+        What `POST /plans/copy` returns: an unsaved, editable preview.
+
+        Shaped like `PlanCreate` but it is a RESPONSE, so it may carry server-computed
+        values — specifically `carried_in_minor` per envelope, which the plan editor
+        renders as a distinct "+ ₹500 carried" line (UX §2.4).
+
+        The client edits this, drops the carried amounts, and POSTs a `PlanCreate`. The
+        server recomputes the carry itself rather than trusting what comes back. Returning
+        `PlanCreate` here was a spec bug: it forced the draft either to leak a
+        request-forbidden field or to drop information the UI needs.
+      required:
+        [id, period_start, period_end, period_type, income_minor, rollover_policy, allocations]
+      properties:
+        id:              { type: string, format: uuid }
+        period_start:    { type: string, format: date }
+        period_end:      { type: string, format: date }
+        period_type:     { $ref: '#/components/schemas/PeriodType' }
+        income_minor:    { $ref: '#/components/schemas/MinorAmount' }
+        rollover_policy: { type: string, enum: [none, carry] }
+        note:            { type: [string, 'null'], maxLength: 200 }
+        allocations:     { type: array, items: { $ref: '#/components/schemas/PlanAllocation' } }
 
     PlanCreate:
       type: object

@@ -319,9 +319,10 @@ Over-allocation is a **warning inside a 201**, never an error (FR-052).
 
 ### `POST /plans/copy`
 ```jsonc
-{ "source_plan_id": "01924f20-…", "new_period_start": "2026-08-18", "id": "01924f30-…" }
+{ "source_plan_id": "01924f20-…", "new_period_start": "2026-08-18" }
 ```
-Returns a **draft**, not a persisted plan — `carried_in_minor` is computed, archived categories are
+Returns an unsaved **`PlanCopyDraft`**, not a persisted plan. The server mints the
+draft's ids, so do not send one — `PlanCopyRequest` forbids extra fields and would 422 — `carried_in_minor` is computed, archived categories are
 dropped, and the client presents it for editing before `POST /plans` (FR-053).
 
 ### `PATCH /plans/{id}`

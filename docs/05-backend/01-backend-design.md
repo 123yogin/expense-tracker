@@ -264,7 +264,14 @@ prepended — without it, Excel on Windows mangles `₹` and every non-ASCII not
 export useless to the person most likely to open it in Excel.
 
 ### Backup (FR-111)
-Every table serialised into one JSON document with `schema_version`. Includes soft-deleted rows —
+Every table **except `app_user` and `refresh_token`** serialised into one JSON document with
+`schema_version`. Excluding them is deliberate and corrects an earlier "every table" instruction:
+a backup is a file the user copies to a cloud drive, and including `app_user` would put the
+Argon2id password hash there. It would also let a restore overwrite the credentials of the very
+account performing it. On restore, `user_id` is forced from the authenticated caller rather than
+read from the document — a backup file is client-supplied input and must be treated as such.
+
+Includes soft-deleted rows —
 a backup that silently drops tombstones would resurrect deleted expenses on restore.
 
 ### Restore (FR-112, FR-113)
