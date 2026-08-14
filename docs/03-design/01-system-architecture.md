@@ -311,6 +311,32 @@ is: writes are small and whole-record, deletes are soft, and every superseded ve
 in `expense_revision` for 30 days so nothing is truly unrecoverable. If multi-device usage becomes
 real, revisit with per-field merge or CRDTs.
 
+### ADR-013 — Plan-derived budget limits are computed per period, not synced
+**Status:** Accepted · **Date:** 2026-08-14 · **Amends:** ADR-009
+**Context:** ADR-009 made a plan allocation optionally create a standing `budget`, and
+`ux_budget_user_cat_period` permits exactly one active budget per `(category, period_type)`.
+`budget.limit_minor` is therefore a single value shared by every period, while plans are
+per-period. Syncing the column from each saved plan meant saving **next** week's plan
+rewrote **this** week's limit: a Food envelope of ₹90,000 for next week turned this week's
+₹4,000 budget into ₹90,000, and the 80% warning stopped arriving. The trigger was the most
+ordinary workflow in the product — the Sunday "plan next week" the app itself sends a
+reminder for (FR-082). Found by an end-to-end pass through the wired app; every unit test
+passed throughout, because each layer was correct in isolation.
+**Decision:** Evaluate a per-category budget against the plan covering **that** period.
+`budget_service.effective_limit()` resolves the allocation (`allocated + carried_in`) for
+the covering plan; `budget.limit_minor` remains the limit for a manually-created budget and
+the fallback when no plan covers the period. Overall budgets (`category_id IS NULL`) always
+use the stored column — a plan has per-category envelopes and no single allocation that
+could stand in for the total.
+**Consequences:** One number, owned by the plan, with no second copy to fall out of date;
+the whole class of sync-drift bugs disappears rather than being guarded against. Costs a
+join per budget evaluation, which is immaterial at this scale and is already inside a query
+the evaluation performs anyway. Both the evaluation path (which fires notifications) and
+the read path (which draws the Budgets screen) derive — fixing only one would leave the
+screen and the notification disagreeing, which is worse than either being wrong alone.
+Rejected alternative: period-scoping the unique index. It works, but it makes budgets
+multiply per period and leaves two sources of truth for the same number.
+
 ### ADR-012 — PyJWT, not python-jose
 **Status:** Accepted · **Date:** 2026-08-14
 **Context:** The initial dependency pin was `python-jose[cryptography]`, the historically common
