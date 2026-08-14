@@ -351,7 +351,7 @@ paths:
           description: The period overlaps an existing plan
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
         '422': { $ref: '#/components/responses/ValidationError' }
 
   /plans/current:
@@ -369,7 +369,7 @@ paths:
           description: No plan covers today
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
 
   /plans/copy:
     post:
@@ -714,7 +714,7 @@ paths:
           description: Unsupported schema version
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
 
 # ═══════════════════════════════ components ═══════════════════════════════
 components:
@@ -752,27 +752,27 @@ components:
       description: Missing, invalid or expired credentials
       content:
         application/json:
-          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
     Forbidden:
       description: Not permitted
       content:
         application/json:
-          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
     NotFound:
       description: No such resource
       content:
         application/json:
-          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
     Conflict:
       description: Conflicts with existing state
       content:
         application/json:
-          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
     ValidationError:
       description: Field validation failed
       content:
         application/json:
-          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
     RateLimited:
       description: Too many requests
       headers:
@@ -780,7 +780,7 @@ components:
           schema: { type: integer }
       content:
         application/json:
-          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
 
   schemas:
 
@@ -811,43 +811,54 @@ components:
       description: ok <80%, warning 80–99%, over >=100%.
 
     # ---------- errors ----------
+    ErrorDetail:
+      type: object
+      description: One field-level validation problem.
+      properties:
+        field:   { type: string }
+        code:    { type: string }
+        message: { type: string }
+
     ErrorResponse:
       type: object
+      description: |
+        The error object itself. Wrapped by `ErrorEnvelope` — that split is deliberate:
+        the two were previously one schema named `ErrorResponse`, so the spec's
+        `ErrorResponse` was the wrapper while the implementation's was the inner object.
+        Same name, different shapes, and a generated client would take whichever it saw.
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          enum:
+            - MALFORMED_REQUEST
+            - UNAUTHENTICATED
+            - TOKEN_EXPIRED
+            - FORBIDDEN
+            - NOT_FOUND
+            - PLAN_NOT_FOUND
+            - PLAN_PERIOD_OVERLAP
+            - CATEGORY_NAME_TAKEN
+            - BUDGET_ALREADY_EXISTS
+            - CONFLICT
+            - IDEMPOTENCY_KEY_REUSE
+            - VALIDATION_ERROR
+            - SCHEMA_VERSION_UNSUPPORTED
+            - RATE_LIMITED
+            - INTERNAL_ERROR
+            - SERVICE_UNAVAILABLE
+        message:    { type: string }
+        request_id: { type: string }
+        details:
+          type: array
+          items: { $ref: '#/components/schemas/ErrorDetail' }
+
+    ErrorEnvelope:
+      type: object
+      description: Every non-2xx body has this shape (API guide section 4).
       required: [error]
       properties:
-        error:
-          type: object
-          required: [code, message]
-          properties:
-            code:
-              type: string
-              enum:
-                - MALFORMED_REQUEST
-                - UNAUTHENTICATED
-                - TOKEN_EXPIRED
-                - FORBIDDEN
-                - NOT_FOUND
-                - PLAN_NOT_FOUND
-                - PLAN_PERIOD_OVERLAP
-                - CATEGORY_NAME_TAKEN
-                - BUDGET_ALREADY_EXISTS
-                - CONFLICT
-                - IDEMPOTENCY_KEY_REUSE
-                - VALIDATION_ERROR
-                - SCHEMA_VERSION_UNSUPPORTED
-                - RATE_LIMITED
-                - INTERNAL_ERROR
-                - SERVICE_UNAVAILABLE
-            message:    { type: string }
-            request_id: { type: string }
-            details:
-              type: array
-              items:
-                type: object
-                properties:
-                  field:   { type: string }
-                  code:    { type: string }
-                  message: { type: string }
+        error: { $ref: '#/components/schemas/ErrorResponse' }
 
     # ---------- health / auth ----------
     Health:
@@ -875,6 +886,7 @@ components:
 
     User:
       type: object
+      required: [id, email]
       properties:
         id:           { type: string, format: uuid }
         email:        { type: string, format: email }
@@ -1111,6 +1123,7 @@ components:
 
     Warning:
       type: object
+      required: [code, message, severity]
       properties:
         code:     { type: string, enum: [OVER_ALLOCATED, CATEGORY_ARCHIVED] }
         message:  { type: string }
@@ -1154,7 +1167,7 @@ components:
     # ---------- budgets ----------
     Budget:
       type: object
-      required: [id, limit_minor, period_type, thresholds, is_active]
+      required: [id, limit_minor, period_type, thresholds, is_active, created_at, updated_at]
       properties:
         id:             { type: string, format: uuid }
         category_id:    { type: [string, 'null'], format: uuid, description: null = overall budget }
