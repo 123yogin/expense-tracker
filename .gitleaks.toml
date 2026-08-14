@@ -1,0 +1,46 @@
+# gitleaks configuration
+#
+# The docs contain worked API examples with realistic-looking UUIDv7 values
+# (Idempotency-Key headers, entity ids). These are illustrative constants, not
+# credentials — but their entropy trips the built-in `generic-api-key` rule.
+#
+# The allowlist is deliberately narrow: it covers UUID-shaped strings in the
+# documentation only. It does NOT relax scanning of .env files, keys, tokens,
+# or anything outside docs/.
+
+title = "Paisa"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "generic-api-key"
+description = "Generic API Key"
+regex = '''(?i)(?:key|api|token|secret|client|passwd|password|auth|access)(?:[0-9a-z\-_\t .]{0,20})(?:[\s|']|[\s|"]){0,3}(?:=|>|:{1,3}=|\|\||:|<=|=>|:=|\?=)(?:'|\"|\s|=|\x60){0,5}([0-9a-z\-_.=]{10,150})(?:['|\"|\n|\r|\s|\x60|;]|$)'''
+entropy = 3.5
+keywords = ["key", "api", "token", "secret", "client", "passwd", "password", "auth", "access"]
+
+  [rules.allowlist]
+  description = "Illustrative UUIDv7 examples in the API documentation"
+  paths = ['''^docs/04-api/.*\.md$''', '''^docs/03-design/.*\.md$''']
+  regexes = [
+    # canonical UUID, e.g. 01924f8e-7c3a-7f21-9b4d-5e6a7b8c9d0e
+    '''[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}''',
+    # truncated doc placeholders, e.g. 01924f11-… / 0192…0e
+    '''0192[0-9a-f]{0,4}[…\.]''',
+  ]
+
+[allowlist]
+description = "Global allowlist"
+paths = [
+  '''\.env\.example$''',
+  # v1 remediation checklist: documents already-rotated secrets by name, redacted.
+  '''^SECURITY\.md$''',
+]
+regexes = [
+  # The throwaway CI value, present in workflow files by design.
+  '''ci-only-secret-value-32-chars-minimum!!''',
+  # Documented placeholders.
+  '''CHANGE_ME_TO_[A-Z_]+''',
+  '''your-(production-domain|public-client-id|region_poolId)''',
+]

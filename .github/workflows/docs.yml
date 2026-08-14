@@ -57,18 +57,28 @@ jobs:
         run: |
           python - <<'PY'
           import re, sys, pathlib
-          bad = []
-          for md in list(pathlib.Path('docs').rglob('*.md')) + [pathlib.Path('README.md')]:
-              for m in re.finditer(r'\[[^\]]*\]\(([^)#]+?)(?:#[^)]*)?\)', md.read_text()):
-                  link = m.group(1)
-                  if link.startswith(('http', 'mailto:')):
+
+          # Fenced code blocks must be stripped first: Python like
+          #   BACKUP_MIGRATIONS[backup.schema_version](backup)
+          # is indistinguishable from a markdown link to a naive regex.
+          FENCE = re.compile(r'^```.*?^```', re.S | re.M)
+          LINK  = re.compile(r'\[[^\]]*\]\(([^)#]+?)(?:#[^)]*)?\)')
+
+          bad, checked = [], 0
+          for md in sorted(pathlib.Path('docs').rglob('*.md')) + [pathlib.Path('README.md')]:
+              text = FENCE.sub('', md.read_text())
+              text = re.sub(r'`[^`\n]*`', '', text)          # and inline code
+              for m in LINK.finditer(text):
+                  link = m.group(1).strip()
+                  if link.startswith(('http', 'mailto:', '<')):
                       continue
+                  checked += 1
                   if not (md.parent / link).resolve().exists():
                       bad.append(f'{md}: {link}')
           if bad:
               print('BROKEN LINKS:', *bad, sep='\n  ')
               sys.exit(1)
-          print('all relative links resolve')
+          print(f'all {checked} relative links resolve')
           PY
 
   secrets:
