@@ -1,169 +1,154 @@
 # Paisa — Minimal Daily Expense Tracker
 
-A deliberately tiny, single-user, offline-first expense tracker.
-Log spend in under five seconds. Plan next week's salary. Get told **before** you overspend.
+Architecture, OpenAPI 3.1.0 contract, and SDLC engineering blueprint for an offline-first daily expense tracker with weekly salary envelopes and proactive budget alerts.
 
-> **Working name:** Paisa. Rename freely — it appears only in `docs/`, `package.json`,
-> `capacitor.config.ts` and the Android `applicationId`.
+[![Docs](https://github.com/123yogin/expense-tracker/actions/workflows/docs.yml/badge.svg)](https://github.com/123yogin/expense-tracker/actions/workflows/docs.yml)
 
 ---
 
-## What it does (and firmly does not)
+## What This Repository Is
 
-| In scope (v1.0) | Out of scope (v1.0) |
-| --- | --- |
-| Log a daily expense in ≤3 taps | Bank / UPI / card auto-import |
-| History with edit, delete, search, filters | Receipt photo OCR |
-| Weekly salary plan + envelope allocation | Multi-user, sharing, households |
-| Budget limits with 80% / 100% / breach alerts | Investments, net worth, loans |
-| Daily log reminder + weekly plan reminder | Multi-currency conversion |
-| Works fully offline, syncs when online | Web dashboards, exports beyond CSV |
-
-The single most important product rule: **every feature must survive the "does this make logging
-an expense slower?" test.** If it does, it goes to Settings or gets cut.
+This umbrella repository (`123yogin/expense-tracker`) is the single source of truth for **Paisa**'s product specification, system architecture, API contract, and delivery plan. As noted in [CHANGELOG.md](CHANGELOG.md), runtime application code lives in separate sub-repositories (`backend/` and `frontend/`, gitignored here) and begins at Milestone `M0`.
 
 ---
 
-## Stack
+## Features
 
-| Layer | Choice | Why |
+### Engineered in This Repository
+
+- **Machine-readable API contract** ([docs/04-api/openapi.yaml](docs/04-api/openapi.yaml)): OpenAPI `3.1.0` specification defining 26 paths and 47 schemas across health, JWT auth, expenses, categories, plans, budgets, reminders, weekly insights, settings, offline sync, and backup/restore. Uses integer minor units (`*_minor`) for money and `Idempotency-Key` headers for safe retries.
+- **Automated CI validation** ([.github/workflows/docs.yml](.github/workflows/docs.yml)): Runs on pull requests and pushes to `main` to parse `openapi.yaml`, verify all `$ref` pointers resolve, validate every relative Markdown link across [docs/](docs/) and `README.md`, and run a full-history `gitleaks` secret scan ([.gitleaks.toml](.gitleaks.toml)).
+- **Complete SDLC & architecture documentation** ([docs/00-index.md](docs/00-index.md)): 34 Markdown documents covering product requirements (`F1`–`F10`), user stories, C4 architecture and 13 Architecture Decision Records (`ADR-001`–`ADR-013`), relational data model, backend/frontend/mobile design, CI/CD & deployment runbooks, test strategy, threat model, and a six-milestone roadmap (`M0`–`M5`).
+- **Bootstrap & environment tooling** ([scripts/bootstrap.sh](scripts/bootstrap.sh), [.env.example](.env.example)): Environment template for the v2 stack and an idempotent local setup script that provisions a Python 3.12 virtualenv, generates `PAISA_JWT_SECRET`, runs Alembic migrations, installs frontend packages, and generates the typed API client from `openapi.yaml` once `backend/` and `frontend/` are present.
+- **Repository governance** ([.github/pull_request_template.md](.github/pull_request_template.md), [.github/ISSUE_TEMPLATE/](.github/ISSUE_TEMPLATE/)): PR and issue templates enforcing acceptance-criteria test mapping, offline write checks, OpenAPI parity, and root-cause analysis.
+
+### Specified Product Scope (`v1.0`)
+
+Documented in [docs/02-requirements/02-prd.md](docs/02-requirements/02-prd.md) and [docs/03-design/01-system-architecture.md](docs/03-design/01-system-architecture.md):
+
+- **Fast expense logging**: Opens directly to a custom numeric keypad with category chips ordered by recent usage frequency and last-used payment method pre-selected.
+- **Offline-first persistence & sync**: Client-side IndexedDB (Dexie) local store paired with an outbox queue, cursor-based sync (`/sync/push`, `/sync/pull`), and soft-delete recovery.
+- **Weekly salary envelope planning**: Period plans dividing expected income into per-category envelopes with rollover and daily safe-to-spend calculations.
+- **Proactive budget alerts**: Standing per-category and overall budgets with 80%, 100%, and breach threshold notifications deduplicated across client and server.
+- **Data ownership**: Weekly summary insights, CSV export, and full JSON backup/restore.
+
+---
+
+## Tech Stack
+
+### Active in This Repository
+
+| Area | Tooling | Source |
 | --- | --- | --- |
-| Backend | Python 3.12 + FastAPI + SQLModel + Alembic | Typed, fast, auto-generated OpenAPI |
-| Database | SQLite (WAL) — Postgres-ready via SQLAlchemy | Single user; a file you can back up anywhere |
-| Frontend | React 19 + Vite 8 + TypeScript + Tailwind | Fast HMR, tiny bundle, one codebase for web + APK |
-| Local store | Dexie (IndexedDB) + outbox queue | True offline-first; the app never blocks on network |
-| Mobile | Capacitor 8 (Android first) | Wraps the same Vite build into an APK, native notifications |
-| Notifications | `@capacitor/local-notifications` | On-device — no push server, no Firebase |
-| CI/CD | GitHub Actions | Tests + signed APK on tag, attached to a GitHub Release |
+| API Specification | OpenAPI `3.1.0` | [docs/04-api/openapi.yaml](docs/04-api/openapi.yaml) |
+| CI Validation | GitHub Actions, Python `3.12`, `pyyaml` | [.github/workflows/docs.yml](.github/workflows/docs.yml) |
+| Secret Scanning | `gitleaks` `8.24.3` | [.gitleaks.toml](.gitleaks.toml) |
+| Local Bootstrap | Bash, `openssl` | [scripts/bootstrap.sh](scripts/bootstrap.sh) |
+
+### Target Application Stack (Sub-Repositories)
+
+No `package.json`, `requirements.txt`, or `Dockerfile` exists in this umbrella repo yet; the target stack is specified in [docs/05-backend/01-backend-design.md](docs/05-backend/01-backend-design.md), [docs/06-frontend/01-frontend-design.md](docs/06-frontend/01-frontend-design.md), and [docs/07-mobile/01-capacitor-setup.md](docs/07-mobile/01-capacitor-setup.md):
+
+- **Backend (`expense-tracker-backend`)**: Python `3.12`, FastAPI, SQLModel over SQLAlchemy `2.0`, Alembic, SQLite (WAL mode), Pydantic `v2`, `pyjwt`, `argon2-cffi`, APScheduler, Uvicorn, `ruff`, `mypy`, `pytest`.
+- **Frontend & Android (`expense-tracker-frontend`)**: React `19`, Vite `8`, TypeScript `5.9`, Tailwind CSS `4`, React Router `7`, TanStack Query `5`, Dexie `4`, `zod`, `lucide-react`, Capacitor `8`, Vitest, Playwright.
 
 ---
 
-## Documentation map
+## Architecture
 
-All planning, design and SDLC artefacts live in [docs/](docs/). Start at
-[docs/00-index.md](docs/00-index.md).
-
-| Phase | Folder | Key documents |
-| --- | --- | --- |
-| Process | [docs/01-sdlc/](docs/01-sdlc/) | SDLC plan, ways of working, Definition of Done |
-| Requirements | [docs/02-requirements/](docs/02-requirements/) | Vision/BRD, PRD, user stories, NFRs, traceability |
-| Design | [docs/03-design/](docs/03-design/) | Architecture, data model, UX flows, notifications, budget engine, offline sync |
-| API | [docs/04-api/](docs/04-api/) | API design guide, endpoint reference, `openapi.yaml` |
-| Backend | [docs/05-backend/](docs/05-backend/) | Backend design, project structure, DB & migrations |
-| Frontend | [docs/06-frontend/](docs/06-frontend/) | Frontend design, component inventory, design system |
-| Mobile | [docs/07-mobile/](docs/07-mobile/) | Capacitor setup, Android build & release |
-| DevOps | [docs/08-devops/](docs/08-devops/) | GitHub Actions CI/CD, environments, deployment runbook |
-| Quality | [docs/09-quality/](docs/09-quality/) | Test strategy, test cases, security & privacy |
-| Delivery | [docs/10-delivery/](docs/10-delivery/) | Roadmap, backlog, risk register |
-
----
-
-## Repository layout
-
-Three independent repos, following this account's existing convention. `backend/` and
-`frontend/` sit inside this folder for convenience but are **gitignored here** — each has
-its own git repo and remote.
-
-| Repo | Contents | Visibility |
-| --- | --- | --- |
-| **`expense-tracker`** (this one) | Docs, API spec, planning, shared compose config | private |
-| **`expense-tracker-backend`** | FastAPI + SQLModel + SQLite API | private |
-| **`expense-tracker-frontend`** | React + Vite + Capacitor client, Android build | private |
-
-```
-expense-tracker/                 ← umbrella repo (this)
-├── docs/                        # Every planning + design artefact (read this first)
-├── .github/workflows/docs.yml   # spec validation, link check, secret scan
-├── scripts/                     # bootstrap, seed, backup helpers
-├── .env.example                 # docker-compose config for deployment
-├── SECURITY.md                  # carried over from v1 — see note below
-└── CHANGELOG.md
-
-backend/                         ← expense-tracker-backend (separate repo)
-├── app/
-│   ├── api/v1/                  # HTTP routers — thin, no business logic
-│   ├── core/                    # config, security, errors, time, ids
-│   ├── db/                      # engine + PRAGMAs, session, seed
-│   ├── models/                  # SQLModel tables
-│   ├── schemas/                 # Pydantic request/response DTOs
-│   ├── services/                # business logic (budget engine, plan engine)
-│   └── workers/                 # scheduled jobs
-├── alembic/                     # migrations
-├── tests/fixtures/              # engine_cases.json — SHARED with the frontend
-└── .github/workflows/ci.yml
-
-frontend/                        ← expense-tracker-frontend (separate repo)
-├── src/
-│   ├── app/                     # routing, providers, shell
-│   ├── components/              # shared dumb UI
-│   ├── features/                # expenses | history | plan | budgets | reminders
-│   ├── lib/                     # api client, dexie db, outbox, money/date utils
-│   ├── native/                  # Capacitor bridges (notifications, haptics)
-│   └── styles/
-├── android/                     # generated by `npx cap add android` (committed)
-└── .github/workflows/           # ci.yml · android-debug.yml · release.yml
+```mermaid
+flowchart LR
+  Specs["SDLC Docs and OpenAPI 3.1 Spec"] --> CI["GitHub Actions docs.yml"]
+  CI --> SpecCheck["Parse Spec and Resolve Refs"]
+  CI --> LinkCheck["Verify Markdown Links"]
+  CI --> SecretScan["Gitleaks History Scan"]
+  Specs --> Bootstrap["scripts/bootstrap.sh"]
+  EnvFile[".env.example"] --> Bootstrap
+  Bootstrap --> Backend["backend sub-repo: FastAPI and SQLite"]
+  Bootstrap --> Frontend["frontend sub-repo: React, Dexie, Capacitor"]
+  Frontend -->|Push and Pull Sync| Backend
+  Backend -->|API Responses| Frontend
 ```
 
-### Prior generation (archived)
+---
 
-A v1 of this project exists and is archived read-only. It was Flask + PostgreSQL +
-AWS Cognito, with both a Capacitor and a React Native (Expo) client:
+## Project Structure
 
-`expensetracker-backend` · `expense-tracker-frontend-v1` · `expense-tracker-mobile`
-
-`SECURITY.md` in this repo is a **v1 remediation checklist** listing credentials to rotate
-(AWS IAM key, Cognito client secret, Postgres password, Flask secret, EC2 SSH key). Those
-leaked into a local working tree, not into the pushed repos — a history scan of both public
-v1 repos found no live secrets. Confirm the rotations are done, then the file can go.
+```text
+expense-tracker/
+├── .github/
+│   ├── ISSUE_TEMPLATE/          # Bug and story templates
+│   ├── workflows/
+│   │   └── docs.yml             # OpenAPI, Markdown link, and gitleaks CI checks
+│   └── pull_request_template.md
+├── docs/
+│   ├── 00-index.md              # Documentation sitemap and conventions
+│   ├── 01-sdlc/                 # SDLC plan, ways of working, Definition of Done
+│   ├── 02-requirements/         # Vision/BRD, PRD, user stories, NFRs, traceability matrix
+│   ├── 03-design/               # C4 architecture, ADRs, ERD, UX flows, engines, sync
+│   ├── 04-api/                  # API design guide, endpoint reference, openapi.yaml
+│   ├── 05-backend/              # Backend layering, module map, SQLite/Alembic workflow
+│   ├── 06-frontend/             # State strategy, component inventory, design system
+│   ├── 07-mobile/               # Capacitor setup and Android build/release docs
+│   ├── 08-devops/               # GitHub Actions design, env matrix, deployment runbook
+│   ├── 09-quality/              # Test strategy, test cases, security & privacy
+│   └── 10-delivery/             # M0-M5 roadmap, backlog, risk register
+├── scripts/
+│   └── bootstrap.sh             # Idempotent setup script for sibling sub-repos
+├── .env.example                 # Environment variable template
+├── .gitleaks.toml               # Secret-scanning rules and doc allowlist
+├── .gitignore                   # Ignores .env, keys, DB files, and sibling sub-repos
+├── CHANGELOG.md
+└── SECURITY.md                  # v1 credential rotation checklist
+```
 
 ---
 
-## Quick start
+## Run Locally
+
+Because `backend/` and `frontend/` are separate repositories excluded in [.gitignore](.gitignore), this umbrella repository holds documentation, the OpenAPI specification, and bootstrap automation.
+
+### 1. Prepare Environment Variables
+
+Copy [.env.example](.env.example) to `.env` and populate values before running any deployment or sub-repo services:
 
 ```bash
-# Backend
-cd backend
-python3.12 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
 cp .env.example .env
-alembic upgrade head
-uvicorn app.main:app --reload --port 8000     # docs at http://localhost:8000/docs
-
-# Frontend (new terminal)
-cd frontend
-npm install
-cp .env.example .env
-npm run dev                                    # http://localhost:5173
-
-# Android APK (local)
-npm run build && npx cap sync android
-npx cap open android                           # or: cd android && ./gradlew assembleDebug
 ```
 
-Full first-run and release procedure:
-[docs/08-devops/03-deployment-runbook.md](docs/08-devops/03-deployment-runbook.md).
+Environment variables defined in [.env.example](.env.example):
 
----
+| Variable | Example / Placeholder | Notes |
+| --- | --- | --- |
+| `PAISA_ENVIRONMENT` | `prod` | Runtime environment (`dev`, `test`, or `prod`) |
+| `PAISA_DATABASE_URL` | `sqlite:////data/paisa.db` | SQLite database path |
+| `PAISA_JWT_SECRET` | `your-jwt-secret-here` | Required; no default (generate 32 random bytes, e.g. `openssl rand -hex 32`) |
+| `PAISA_CORS_ORIGINS` | `https://localhost,capacitor://localhost,https://your-domain-here` | Explicit origin allowlist |
+| `PAISA_LOG_LEVEL` | `INFO` | Logging verbosity |
+| `PAISA_BACKUP_DIR` | `/data/backups` | Backup output directory |
+| `PAISA_BACKUP_RETENTION_DAYS` | `14` | Retention window in days |
+| `PAISA_DOMAIN` | `your-domain-here` | Domain for TLS reverse proxy |
 
-## Build order
+### 2. Bootstrap Sibling Sub-Repositories
 
-Follow [docs/10-delivery/01-roadmap-and-milestones.md](docs/10-delivery/01-roadmap-and-milestones.md).
-Six milestones, each independently shippable:
-
-1. **M0 Walking skeleton** — repo, CI green, `/health` reachable from a debug APK on your phone.
-2. **M1 Log + History** — the only two screens that matter. Offline-first from day one.
-3. **M2 Weekly plan** — income, envelope allocations, safe-to-spend per day.
-4. **M3 Budgets + alerts** — thresholds, the alert dedupe ledger, local notifications.
-5. **M4 Reminders + polish** — daily nudge, weekly plan nudge, insights, CSV export, backup.
-6. **M5 Release** — signed APK from a tag, install on your own device, use it for a week.
-
----
-
-## Note on this folder's name
-
-This directory is literally named `Expense tracker ` — with a **trailing space**. Harmless for
-docs, but it will bite you in shell scripts and Gradle paths. Before `git init`:
+Once `backend/` and `frontend/` are cloned into the repository root, run the setup script:
 
 ```bash
-cd ~/Desktop/OtherStuff && mv "Expense tracker " "expense-tracker"
+./scripts/bootstrap.sh
 ```
+
+Then start the services in two terminals (as printed by [scripts/bootstrap.sh](scripts/bootstrap.sh)):
+
+```bash
+cd backend && source .venv/bin/activate && uvicorn app.main:app --reload --port 8000
+cd frontend && npm run dev
+```
+
+---
+
+## Related Repositories
+
+Referenced across this repository's documentation, [.env.example](.env.example), [.gitignore](.gitignore), and [SECURITY.md](SECURITY.md):
+
+- **v2 sub-repositories (separate/private)**: `123yogin/expense-tracker-backend`, `123yogin/expense-tracker-frontend`
+- **Archived v1 repositories**: [123yogin/expensetracker-backend](https://github.com/123yogin/expensetracker-backend), `123yogin/expense-tracker-frontend-v1`, [123yogin/expense-tracker-mobile](https://github.com/123yogin/expense-tracker-mobile)
